@@ -1,0 +1,26 @@
+.bulk-upload-drop {
+    border: 2px dashed #ccc;
+    border-radius: 6px;
+    padding: 28px 16px;
+    text-align: center;
+    background: #fafafa;
+    margin-bottom: 16px;
+}
+.bulk-upload-drop.dragover {
+    border-color: #337ab7;
+    background: #eef6fc;
+}
+.bulk-upload-preview td.cell-error {
+    background-color: #f2dede !important;
+}
+.bulk-upload-preview td.cell-warning {
+    background-color: #fcf8e3 !important;
+}
+.bulk-upload-summary {
+    max-height: 220px;
+    overflow-y: auto;
+}
+.bulk-upload-columns th,
+.bulk-upload-columns td {
+    vertical-align: top;
+}

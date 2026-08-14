@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load static %}
+{% load custom_tags_and_filters %}
+{% block extrahead %}
+    <link rel="stylesheet" type="text/css" href="{% static 'NEMO_bulk_upload/bulk_upload.css' %}" />
+{% endblock %}
+{% block title %}Bulk upload{% endblock %}
+{% block content %}
+    <h1>Bulk upload</h1>
+    <p class="text-muted">Choose what to create from a spreadsheet. You will check for errors before anything is written.</p>
+    {% if upload_types %}
+        <div class="list-group" style="max-width: 640px">
+            {% for t in upload_types %}
+                <a href="{% url 'bulk_upload_type' t.slug %}" class="list-group-item">
+                    <h4 class="list-group-item-heading">{{ t.title }}</h4>
+                    <p class="list-group-item-text">{{ t.description }}</p>
+                    {% if t.slug not in creatable_slugs %}
+                        <p class="text-warning" style="margin-bottom:0">You can open this page, but you need permission to add these records before Create will work.</p>
+                    {% endif %}
+                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="alert alert-info">No upload types are available yet.</div>
+    {% endif %}
+{% endblock %}
