@@ -22,37 +22,6 @@
     {% endif %}
 
     <div class="panel panel-default">
-        <div class="panel-heading"><strong>How to fill the sheet</strong></div>
-        <div class="panel-body">
-            <p class="text-muted">Use names, not ID numbers. Dates without a timezone use <strong>{{ timezone_name }}</strong>.</p>
-            <table class="table table-condensed bulk-upload-columns">
-                <thead>
-                    <tr>
-                        <th>Column</th>
-                        <th>Required?</th>
-                        <th>What to type</th>
-                        <th>Example</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for col in upload_type.columns %}
-                        <tr>
-                            <td>{{ col.title }}</td>
-                            <td>{% if col.required %}Yes{% else %}Optional{% endif %}</td>
-                            <td>{{ col.help_text }}</td>
-                            <td><code>{{ col.example }}</code></td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-            <p>
-                <a class="btn btn-primary" href="{% url 'bulk_upload_template_xlsx' upload_type.slug %}">Download Excel template</a>
-                <a class="btn btn-link" href="{% url 'bulk_upload_template_csv' upload_type.slug %}">CSV template</a>
-            </p>
-        </div>
-    </div>
-
-    <div class="panel panel-default">
         <div class="panel-heading"><strong>Upload and check</strong></div>
         <div class="panel-body">
             <form method="post" enctype="multipart/form-data" id="bulk-upload-form">
@@ -95,7 +64,7 @@
                 {% if check_result.ok %}
                     <div class="alert alert-success">No errors. You can create these records.</div>
                 {% else %}
-                    <div class="alert alert-danger">Fix the errors below, then drop the file again and check.</div>
+                    <div class="alert alert-danger">Fix the errors below, then upload the file and try again.</div>
                 {% endif %}
 
                 {% if check_result.summary_warnings %}
@@ -122,10 +91,12 @@
                             <thead>
                                 <tr>
                                     <th>Row</th>
-                                    {% for h in check_result.parse.headers %}
-                                        <th>{{ h }}</th>
+                                    {% for h in preview_headers %}
+                                        <th class="{{ h.css }}" {% if h.title %}title="{{ h.title }}"{% endif %}>{{ h.name }}</th>
                                     {% endfor %}
-                                    <th>Resolved PTA</th>
+                                    {% if show_pta_column %}
+                                        <th class="{{ pta_header_css }}">Resolved PTA</th>
+                                    {% endif %}
                                 </tr>
                             </thead>
                             <tbody>
@@ -135,7 +106,9 @@
                                         {% for cell in prow.cells %}
                                             <td class="{{ cell.css }}" {% if cell.title %}title="{{ cell.title }}"{% endif %}>{{ cell.value }}</td>
                                         {% endfor %}
-                                        <td class="{{ prow.pta_css }}" {% if prow.pta_title %}title="{{ prow.pta_title }}"{% endif %}>{{ prow.pta }}</td>
+                                        {% if show_pta_column %}
+                                            <td class="{{ prow.pta_css }}" {% if prow.pta_title %}title="{{ prow.pta_title }}"{% endif %}>{{ prow.pta }}</td>
+                                        {% endif %}
                                     </tr>
                                 {% endfor %}
                             </tbody>
@@ -145,6 +118,37 @@
             </div>
         </div>
     {% endif %}
+
+    <div class="panel panel-default">
+        <div class="panel-heading"><strong>How to fill the sheet</strong></div>
+        <div class="panel-body">
+            <p class="text-muted">Use names, not ID numbers. Dates without a timezone use <strong>{{ timezone_name }}</strong>.</p>
+            <table class="table table-condensed bulk-upload-columns">
+                <thead>
+                    <tr>
+                        <th>Column</th>
+                        <th>Required?</th>
+                        <th>What to type</th>
+                        <th>Example</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for col in upload_type.columns %}
+                        <tr>
+                            <td>{{ col.title }}</td>
+                            <td>{% if col.required %}Yes{% else %}Optional{% endif %}</td>
+                            <td>{{ col.help_text }}</td>
+                            <td><code>{{ col.example }}</code></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <p>
+                <a class="btn btn-primary" href="{% url 'bulk_upload_template_xlsx' upload_type.slug %}">Download Excel template</a>
+                <a class="btn btn-link" href="{% url 'bulk_upload_template_csv' upload_type.slug %}">CSV template</a>
+            </p>
+        </div>
+    </div>
 
     <script type="text/javascript">
         (function () {

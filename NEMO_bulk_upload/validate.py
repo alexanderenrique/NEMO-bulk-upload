@@ -106,6 +106,10 @@ class CheckResult:
                     out.append(f"Row {r.row_number} — {issue.column}: {issue.message}")
         return out
 
+    def ignored_headers(self) -> List[str]:
+        mapped = {v for v in (self.parse.header_map or {}).values() if v}
+        return [h for h in self.parse.headers if h and h not in mapped and h.strip().lower() != "id"]
+
     def payloads(self) -> List[Dict[str, Any]]:
         return [r.payload for r in self.rows]
 
@@ -129,7 +133,40 @@ def run_check(parse: ParseResult, upload_type: UploadType, operator) -> CheckRes
         row_result = _check_row(raw_row, row_number, parse, upload_type, operator)
         result.rows.append(row_result)
 
+    _flag_in_file_duplicates(result, upload_type)
     return result
+
+
+def _flag_in_file_duplicates(result: CheckResult, upload_type: UploadType) -> None:
+    """Mark rows that share the same identity_key within this file."""
+    if not upload_type.identity_key:
+        return
+    seen: Dict[Any, int] = {}
+    for row in result.rows:
+        if row.has_errors or not row.payload:
+            continue
+        resolved = row.preview.get("_resolved_objs") or {}
+        try:
+            key = upload_type.identity_key(resolved, row.payload)
+        except Exception:
+            continue
+        if key is None:
+            continue
+        if key in seen:
+            first = seen[key]
+            row.issues.append(
+                CellIssue(
+                    "Row",
+                    f"This row duplicates row {first} in this file "
+                    "(same type, item, category, schedule, and effective date).",
+                )
+            )
+        else:
+            seen[key] = row.row_number
+
+
+def _is_model_instance(val: Any) -> bool:
+    return hasattr(val, "pk") and hasattr(val, "_meta") and not isinstance(val, type)
 
 
 def _check_row(
@@ -150,8 +187,16 @@ def _check_row(
             user_obj = resolved.get("user")
             break
 
+    # Pass 1b: resolve rate type before item (item depends on type)
+    for col in upload_type.columns:
+        if col.resolver == "rate_type" and col.field == "type":
+            _resolve_column(rr, raw, parse, col, resolved, operator=operator)
+            break
+
     for col in upload_type.columns:
         if col.resolver == "user" and col.field == "user":
+            continue
+        if col.resolver == "rate_type" and col.field == "type":
             continue
         if col.field == "operator" and col.resolver == "user":
             raw_val = cell_value(raw, parse.header_map, col.title)
@@ -161,7 +206,7 @@ def _check_row(
                     rr.preview[col.title] = getattr(operator, "username", str(operator))
                 else:
                     rr.issues.append(
-                        CellIssue(col.title, "This cell is empty and we could not default the operator.")
+                        CellIssue(col.title, "This cell is empty. Could not default the operator.")
                     )
                 continue
             _resolve_column(rr, raw, parse, col, resolved, operator=operator)
@@ -173,21 +218,37 @@ def _check_row(
             res = resolve_project(raw_val, user=user_obj, allow_default=True)
             _apply_resolve(rr, col, res, resolved)
             continue
+        if col.resolver == "rate_item":
+            _resolve_rate_item(rr, raw, parse, col, resolved)
+            continue
         _resolve_column(rr, raw, parse, col, resolved, operator=operator, user_obj=user_obj)
 
     if rr.has_errors:
         return rr
 
-    # Build serializer payload (PKs for FKs)
+    # Build serializer payload (PKs for any model FK instances)
     payload = {}
+    column_fields = {c.field for c in upload_type.columns}
     for col in upload_type.columns:
         if col.field not in resolved:
             continue
+        if col.resolver == "rate_item":
+            # Item resolves into tool / area / consumable, not a single "item" field
+            continue
         val = resolved[col.field]
-        if col.resolver in ("user", "tool", "project") and val is not None:
+        if _is_model_instance(val):
             payload[col.field] = val.pk
         else:
             payload[col.field] = val
+
+    # rate_item (and similar) may stash extra FK keys on resolved
+    for key, val in resolved.items():
+        if key in payload or key in column_fields:
+            continue
+        if _is_model_instance(val):
+            payload[key] = val.pk
+        elif val is not None and not isinstance(val, dict):
+            payload[key] = val
 
     # Extra type validation before serializer
     if upload_type.extra_validate:
@@ -202,9 +263,37 @@ def _check_row(
         return rr
 
     rr.payload = payload
-    # Keep resolved objects for create-time extras if needed
+    # Keep resolved objects for create-time extras / identity keys if needed
     rr.preview["_resolved"] = {k: getattr(v, "pk", v) for k, v in resolved.items()}
+    rr.preview["_resolved_objs"] = resolved
     return rr
+
+
+def _resolve_rate_item(
+    rr: RowResult,
+    raw: Dict[str, Any],
+    parse: ParseResult,
+    col: ColumnSpec,
+    resolved: Dict[str, Any],
+) -> None:
+    """Resolve Item into tool / area / consumable based on already-resolved Rate type."""
+    from NEMO_bulk_upload.resolve import resolve_rate_item
+
+    raw_val = cell_value(raw, parse.header_map, col.title)
+    original_header = parse.header_map.get(col.title) or col.title
+    rate_type = resolved.get("type")
+    res = resolve_rate_item(raw_val, rate_type=rate_type)
+    if res.error:
+        rr.issues.append(CellIssue(original_header, res.error))
+        return
+    if res.warning:
+        rr.issues.append(CellIssue(original_header, res.warning, level="warning"))
+    # res.value is a dict of field -> model instance (or empty)
+    item_fields = res.value or {}
+    for field_name, obj in item_fields.items():
+        resolved[field_name] = obj
+    if res.display is not None:
+        rr.preview[col.title] = res.display
 
 
 def _resolve_column(
@@ -238,11 +327,24 @@ def _resolve_column(
             rr.preview[col.title] = raw_val
         return
 
+    # Optional empty cells: skip without calling the resolver
+    if not col.required and (
+        raw_val is None or (isinstance(raw_val, str) and not str(raw_val).strip())
+    ):
+        if resolver_key == "boolean":
+            # Booleans default to False when blank (matches usage Remote work / Training)
+            res = fn(raw_val)
+            _apply_resolve(rr, col, res, resolved, display_column=original_header)
+        return
+
     kwargs = {}
     if resolver_key == "project":
         kwargs["user"] = user_obj
         kwargs["allow_default"] = True
     res: ResolveResult = fn(raw_val, **kwargs) if kwargs else fn(raw_val)
+    if res.error is None and res.value is None and col.required:
+        rr.issues.append(CellIssue(original_header, "This cell is empty."))
+        return
     _apply_resolve(rr, col, res, resolved, display_column=original_header)
 
 
@@ -297,22 +399,27 @@ def create_from_check(check: CheckResult) -> List[Any]:
 
     created = []
     upload_type = check.upload_type
+    operator = check.operator_user
     with transaction.atomic():
         for row in check.rows:
             payload = _normalize_payload(row.payload)
             serializer = upload_type.serializer_class(data=payload)
             if not serializer.is_valid():
                 raise ValueError(f"Row {row.row_number} failed re-validation: {serializer.errors}")
-            obj = serializer.save()
+            if upload_type.save_instance:
+                obj = upload_type.save_instance(serializer, operator)
+            else:
+                obj = serializer.save()
             created.append(obj)
     return created
 
 
 def _normalize_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Convert ISO datetime strings (from session) back for the serializer."""
-    from datetime import datetime
+    """Convert ISO datetime/date strings (from session) back for the serializer."""
+    from datetime import date, datetime
+    from decimal import Decimal, InvalidOperation
 
-    from django.utils.dateparse import parse_datetime
+    from django.utils.dateparse import parse_date, parse_datetime
     from django.utils.timezone import get_current_timezone, is_naive, make_aware
 
     out = {}
@@ -328,6 +435,20 @@ def _normalize_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             if is_naive(dt):
                 dt = make_aware(dt, get_current_timezone())
             out[k] = dt
+        elif isinstance(v, str) and k == "effective_date":
+            d = parse_date(v)
+            if d is None:
+                try:
+                    d = date.fromisoformat(v)
+                except ValueError:
+                    out[k] = v
+                    continue
+            out[k] = d
+        elif isinstance(v, str) and k in ("amount", "minimum_charge", "service_fee"):
+            try:
+                out[k] = Decimal(v)
+            except (InvalidOperation, ValueError):
+                out[k] = v
         else:
             out[k] = v
     return out

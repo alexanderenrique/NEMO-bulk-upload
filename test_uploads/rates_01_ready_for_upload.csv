@@ -1,0 +1,7 @@
+﻿Rate type,Item,Category,Amount,Effective date,Flat,Daily,Schedule,Minimum charge,Service fee
+Tool usage,asml,Local,55.00,2099-09-01,No,No,,,
+Tool usage,asml,Industry,150.00,2099-09-01,No,,,,
+Tool usage,asml,Other Academic,80.00,2099-09-01,No,,,,
+TOOL_USAGE,AIX200,Local,60.00,2099-09-01,,,,15.00,
+Staff charge,,Local,100.00,2099-09-01,No,,,,5.00
+Tool usage,Demo Tool,Local,$10,09/01/2099,No,,,,

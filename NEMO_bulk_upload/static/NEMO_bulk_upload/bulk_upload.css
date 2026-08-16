@@ -13,8 +13,9 @@
 .bulk-upload-preview td.cell-error {
     background-color: #f2dede !important;
 }
+.bulk-upload-preview th.cell-warning,
 .bulk-upload-preview td.cell-warning {
-    background-color: #fcf8e3 !important;
+    background-color: #fff2cc !important;
 }
 .bulk-upload-summary {
     max-height: 220px;

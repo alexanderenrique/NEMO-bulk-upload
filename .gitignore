@@ -10,6 +10,9 @@ venv/
 env/
 ENV/
 
+# Environment variables
+.env
+
 # Distribution / packaging
 .eggs/
 *.egg-info/

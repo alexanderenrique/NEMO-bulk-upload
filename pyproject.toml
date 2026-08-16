@@ -1,6 +1,6 @@
 [project]
 name = "NEMO-bulk-upload"
-version = "1.0.0"
+version = "1.1.0"
 description = "Plugin for NEMO that lets staff bulk-create records from Excel or CSV using friendly names, with Check for errors before Create records."
 keywords = ["NEMO", "bulk-upload", "spreadsheet", "billing"]
 readme = "README.md"
@@ -33,6 +33,7 @@ Issues = "https://github.com/alexanderenrique/NEMO-bulk-upload/issues"
 [project.optional-dependencies]
 NEMO-CE = ["NEMO-CE>=7.3.0",]
 NEMO = ["NEMO>=7.3.0",]
+NEMO-billing = ["NEMO-billing",]
 dev-tools = ["pre-commit", "djlint", "black"]
 
 [tool.setuptools.packages.find]

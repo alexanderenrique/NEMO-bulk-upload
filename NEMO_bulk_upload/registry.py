@@ -29,7 +29,13 @@ class UploadType:
     confirm_template: str  # "This will create {count} tool usage charges..."
     success_template: str
     hidden_fields: Sequence[str] = ()
-    extra_validate: Optional[Callable] = None  # (row_ctx, errors) -> None
+    extra_validate: Optional[Callable] = None  # (row_result, resolved, payload) -> None
+    # Optional create hook: (serializer, operator) -> saved instance. When set, used
+    # instead of serializer.save() (e.g. Rate.save_with_user for audit log).
+    save_instance: Optional[Callable] = None
+    # Optional identity for in-file duplicate detection: (resolved, payload) -> hashable key
+    # or None. Rows with the same key get an error on Create check.
+    identity_key: Optional[Callable] = None
     max_rows: int = 2000
 
     def all_titles_and_aliases(self) -> Dict[str, str]:
@@ -49,6 +55,9 @@ class UploadType:
 
     def required_columns(self) -> List[ColumnSpec]:
         return [c for c in self.columns if c.required]
+
+    def has_project_column(self) -> bool:
+        return any(c.field == "project" for c in self.columns)
 
 
 def _norm(header: str) -> str:

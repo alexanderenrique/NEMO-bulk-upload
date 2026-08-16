@@ -1,9 +1,9 @@
 from typing import Optional
 
-from django.conf import settings
 from django.contrib.auth.decorators import login_required, permission_required
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import render
+from django.utils.timezone import get_current_timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from NEMO_bulk_upload.excel import build_csv_template, build_errors_xlsx, build_xlsx_template
@@ -21,13 +21,35 @@ def _ensure_types():
     register_types()
 
 
-def _preview_rows(check: Optional[CheckResult]):
+def _header_warning_title(check: CheckResult, header: str) -> str:
+    for warning in check.file_warnings:
+        if f'"{header}"' in warning:
+            return warning
+    return "This column is not used and will be ignored."
+
+
+def _preview_headers(check: Optional[CheckResult]):
+    if not check:
+        return []
+    ignored = set(check.ignored_headers())
+    return [
+        {
+            "name": h,
+            "css": "cell-warning" if h in ignored else "",
+            "title": _header_warning_title(check, h) if h in ignored else "",
+        }
+        for h in check.parse.headers
+    ]
+
+
+def _preview_rows(check: Optional[CheckResult], show_pta: bool = True):
     if not check:
         return []
     rows = []
     header_map = check.parse.header_map or {}
     # Reverse: original header -> canonical title for issue matching
     orig_to_canon = {v: k for k, v in header_map.items() if v}
+    ignored = set(check.ignored_headers())
 
     for row in check.rows:
         cells = []
@@ -39,19 +61,26 @@ def _preview_rows(check: Optional[CheckResult]):
                 if canon:
                     css = row.cell_class(canon)
                     title = row.cell_title(canon)
+            if not css and h in ignored:
+                css = "cell-warning"
+                title = _header_warning_title(check, h)
             cells.append({"value": row.display_value(h), "css": css, "title": title})
-        pta = row.resolved_pta()
-        pta_css = row.cell_class("Project / PTA") or row.cell_class("Project") or row.cell_class("PTA")
-        pta_title = row.cell_title("Project / PTA") or row.cell_title("Project") or row.cell_title("PTA")
-        rows.append(
-            {
-                "row_number": row.row_number,
-                "cells": cells,
-                "pta": pta,
-                "pta_css": pta_css,
-                "pta_title": pta_title,
-            }
-        )
+        entry = {
+            "row_number": row.row_number,
+            "cells": cells,
+            "pta": "",
+            "pta_css": "",
+            "pta_title": "",
+        }
+        if show_pta:
+            entry["pta"] = row.resolved_pta()
+            entry["pta_css"] = (
+                row.cell_class("Project / PTA") or row.cell_class("Project") or row.cell_class("PTA")
+            )
+            entry["pta_title"] = (
+                row.cell_title("Project / PTA") or row.cell_title("Project") or row.cell_title("PTA")
+            )
+        rows.append(entry)
     return rows
 
 
@@ -60,17 +89,28 @@ def _user_can_use(user) -> bool:
 
 
 def _upload_context(request, upload_type, **extra):
+    show_pta = upload_type.has_project_column()
     ctx = {
         "upload_type": upload_type,
-        "timezone_name": getattr(settings, "TIME_ZONE", "America/Los_Angeles"),
+        "timezone_name": str(get_current_timezone()),
         "has_add_perm": request.user.has_perm(upload_type.add_permission),
         "can_create": False,
         "preview_rows": [],
+        "preview_headers": [],
+        "show_pta_column": show_pta,
+        "pta_header_css": "",
     }
     ctx.update(extra)
     check = ctx.get("check_result")
     if check:
-        ctx["preview_rows"] = _preview_rows(check)
+        ctx["preview_rows"] = _preview_rows(check, show_pta=show_pta)
+        ctx["preview_headers"] = _preview_headers(check)
+        if show_pta:
+            ctx["pta_header_css"] = (
+                "cell-warning"
+                if any(r.get("pta_css") == "cell-warning" for r in ctx["preview_rows"])
+                else ""
+            )
     return ctx
 
 
@@ -256,7 +296,9 @@ def _handle_create(request, upload_type, session_data):
 def _store_check_session(request, check: CheckResult) -> None:
     rows_data = []
     for r in check.rows:
-        preview = {k: v for k, v in r.preview.items() if k != "_resolved"}
+        preview = {
+            k: v for k, v in r.preview.items() if k not in ("_resolved", "_resolved_objs")
+        }
         # stringify preview values for JSON
         preview_s = {}
         for k, v in preview.items():
@@ -265,6 +307,8 @@ def _store_check_session(request, check: CheckResult) -> None:
         for k, v in r.payload.items():
             if hasattr(v, "isoformat"):
                 payload[k] = v.isoformat()
+            elif hasattr(v, "as_tuple"):  # Decimal
+                payload[k] = str(v)
             else:
                 payload[k] = v
         raw_s = {}
@@ -338,13 +382,12 @@ def bulk_upload_template(request, type_slug: str, fmt: str):
     upload_type = get_type(type_slug)
     if not upload_type:
         raise Http404()
-    tz = getattr(settings, "TIME_ZONE", "America/Los_Angeles")
     if fmt == "csv":
         data = build_csv_template(upload_type)
         response = HttpResponse(data, content_type="text/csv")
         response["Content-Disposition"] = f'attachment; filename="{type_slug}_template.csv"'
         return response
-    data = build_xlsx_template(upload_type, timezone_name=tz)
+    data = build_xlsx_template(upload_type)
     response = HttpResponse(
         data, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )

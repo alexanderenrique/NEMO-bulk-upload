@@ -11,6 +11,7 @@ from django.utils.timezone import get_current_timezone, make_aware
 from NEMO.models import Account, Project, Tool, UsageEvent, User
 from NEMO.tests.test_utilities import login_as
 
+from NEMO_bulk_upload.excel import build_errors_xlsx
 from NEMO_bulk_upload.models import BulkUploadLog
 from NEMO_bulk_upload.parse import parse_upload
 from NEMO_bulk_upload.registry import get_type
@@ -87,6 +88,13 @@ class BulkUploadResolveTests(TestCase):
         self.assertEqual(r2.value.hour, 22)
         self.assertEqual(r2.value.minute, 45)
 
+    def test_parse_datetime_naive_uses_django_time_zone(self):
+        from django.conf import settings
+
+        r = parse_datetime("2026-01-15 15:30:00")
+        self.assertIsNone(r.error)
+        self.assertEqual(str(r.value.tzinfo), settings.TIME_ZONE)
+
 
 class BulkUploadParseCheckTests(TestCase):
     def setUp(self):
@@ -147,6 +155,29 @@ class BulkUploadParseCheckTests(TestCase):
             self.assertTrue(r.has_errors)
             msgs = " ".join(i.message for i in r.issues)
             self.assertTrue("August" in msgs or "empty" in msgs.lower())
+
+    def test_errors_xlsx_highlights_warnings_yellow_and_errors_red(self):
+        data = FIXTURE.read_bytes()
+        parse = parse_upload(BytesIO(data), self.upload_type, filename="ebpg.xlsx")
+        check = run_check(parse, self.upload_type, operator=self.operator)
+        from openpyxl import load_workbook
+
+        wb = load_workbook(BytesIO(build_errors_xlsx(check)))
+        ws = wb.active
+        headers = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        name_idx = headers.index("Name") + 1
+        tool_idx = headers.index("Tool") + 1
+        self.assertEqual(ws.cell(row=1, column=name_idx).fill.start_color.rgb[-6:].upper(), "FFF2CC")
+        # Extra column cells stay yellow
+        self.assertEqual(ws.cell(row=2, column=name_idx).fill.start_color.rgb[-6:].upper(), "FFF2CC")
+        # Junk Tool=August rows are errors (red)
+        found_red = False
+        for row in ws.iter_rows(min_row=2, max_col=tool_idx, max_row=ws.max_row):
+            cell = row[tool_idx - 1]
+            if cell.value == "August":
+                self.assertEqual(cell.fill.start_color.rgb[-6:].upper(), "FFC7CE")
+                found_red = True
+        self.assertTrue(found_red)
 
     def test_explicit_pta_overrides_default(self):
         other = Project.objects.create(
@@ -255,3 +286,7 @@ class BulkUploadViewTests(TestCase):
         resp = self.client.get(reverse("bulk_upload_template_xlsx", args=["usage_events"]))
         self.assertEqual(resp.status_code, 200)
         self.assertIn("spreadsheetml", resp["Content-Type"])
+        from openpyxl import load_workbook
+
+        wb = load_workbook(BytesIO(resp.content))
+        self.assertEqual(wb.sheetnames, ["Data"])

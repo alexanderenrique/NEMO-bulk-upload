@@ -70,7 +70,7 @@ def _parse_csv(raw: bytes, result: ParseResult) -> None:
         try:
             text = raw.decode("latin-1")
         except UnicodeDecodeError:
-            result.errors.append("We could not read this CSV. Save it as UTF-8 and try again.")
+            result.errors.append("Could not read this CSV. Save it as UTF-8 and try again.")
             return
     reader = csv.reader(io.StringIO(text))
     rows = list(reader)
@@ -104,7 +104,7 @@ def _parse_xlsx(raw: bytes, result: ParseResult) -> None:
     try:
         wb = load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
     except Exception:
-        result.errors.append("We could not open this Excel file. Save it as .xlsx and try again.")
+        result.errors.append("Could not open this Excel file. Save it as .xlsx and try again.")
         return
 
     if not wb.sheetnames:
